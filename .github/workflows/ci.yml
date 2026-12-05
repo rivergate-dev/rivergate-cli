@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: rivergate-cli
+      - uses: actions/checkout@v7
+        with:
+          repository: rivergate-dev/rivergate-sdk-go
+          path: rivergate-sdk-go
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: rivergate-cli/go.mod
+          cache: false
+      - run: go test ./...
+        working-directory: rivergate-cli
+      - run: go vet ./...
+        working-directory: rivergate-cli
+      - run: go build ./cmd/rivergate
+        working-directory: rivergate-cli
