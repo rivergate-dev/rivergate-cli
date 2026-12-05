@@ -1,0 +1,36 @@
+class Rivergate < Formula
+  desc "Command line client for the Rivergate secrets management platform"
+  homepage "https://rivergate.dev"
+  version "@VERSION@"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/rivergate-dev/rivergate-cli/releases/download/v@VERSION@/rivergate_@VERSION@_darwin_arm64.tar.gz"
+      sha256 "@SHA_DARWIN_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/rivergate-dev/rivergate-cli/releases/download/v@VERSION@/rivergate_@VERSION@_darwin_amd64.tar.gz"
+      sha256 "@SHA_DARWIN_AMD64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/rivergate-dev/rivergate-cli/releases/download/v@VERSION@/rivergate_@VERSION@_linux_arm64.tar.gz"
+      sha256 "@SHA_LINUX_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/rivergate-dev/rivergate-cli/releases/download/v@VERSION@/rivergate_@VERSION@_linux_amd64.tar.gz"
+      sha256 "@SHA_LINUX_AMD64@"
+    end
+  end
+
+  def install
+    bin.install "rivergate"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/rivergate version")
+  end
+end

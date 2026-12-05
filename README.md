@@ -2,6 +2,13 @@
 
 The `rivergate` command line client talks to the public Rivergate API using a personal API token. It does not connect directly to PostgreSQL or Redis.
 
+## Install
+
+```sh
+brew tap rivergate-dev/tap
+brew install rivergate-dev/tap/rivergate
+```
+
 ## Build
 
 This repository is a Go module and uses the sibling `rivergate-sdk-go` checkout through a local module replacement in `go.mod`:
@@ -28,3 +35,7 @@ pbpaste | ./bin/rivergate auth login --url http://127.0.0.1:8080
 ```
 
 The token is saved in the OS user config directory with owner-only permissions. `auth logout` removes the local copy; revoke the token through the API to disable it remotely. See the core repository's [API, SDK and CLI developer guide](../rivergate/docs/api/developer-guide.md) for API behavior and token lifecycle details.
+
+## Releasing
+
+Push a tag such as `v0.1.0`. The `release` workflow tests, cross-builds macOS and Linux (arm64, amd64) binaries, publishes a GitHub release and updates the Homebrew tap. It requires the `HOMEBREW_TAP_TOKEN` secret.

@@ -1,0 +1,97 @@
+name: release
+
+# Push a tag like v0.1.0 to build binaries, publish a GitHub release and update the Homebrew tap.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: darwin, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: linux, goarch: amd64 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: rivergate-cli
+      # go.mod replaces the SDK with a sibling checkout.
+      - uses: actions/checkout@v7
+        with:
+          repository: rivergate-dev/rivergate-sdk-go
+          path: rivergate-sdk-go
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: rivergate-cli/go.mod
+          cache: false
+      - name: Test
+        run: go test ./...
+        working-directory: rivergate-cli
+      - name: Build
+        working-directory: rivergate-cli
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="rivergate_${VERSION}_${GOOS}_${GOARCH}"
+          mkdir -p "dist/${NAME}"
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${NAME}/rivergate" ./cmd/rivergate
+          cp LICENSE README.md "dist/${NAME}/"
+          tar -C "dist/${NAME}" -czf "dist/${NAME}.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rivergate_${{ matrix.goos }}_${{ matrix.goarch }}
+          path: rivergate-cli/dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum *.tar.gz > checksums.txt
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt --title "$GITHUB_REF_NAME" --generate-notes
+      - name: Update Homebrew tap
+        env:
+          # Fine-grained PAT with contents:write on rivergate-dev/homebrew-tap.
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          sha() { awk -v f="rivergate_${VERSION}_$1.tar.gz" '$2 == f { print $1 }' dist/checksums.txt; }
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/rivergate-dev/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          sed \
+            -e "s/@VERSION@/${VERSION}/g" \
+            -e "s/@SHA_DARWIN_ARM64@/$(sha darwin_arm64)/" \
+            -e "s/@SHA_DARWIN_AMD64@/$(sha darwin_amd64)/" \
+            -e "s/@SHA_LINUX_ARM64@/$(sha linux_arm64)/" \
+            -e "s/@SHA_LINUX_AMD64@/$(sha linux_amd64)/" \
+            packaging/homebrew/rivergate.rb.tmpl > tap/Formula/rivergate.rb
+          if grep -q '@' tap/Formula/rivergate.rb; then echo "unrendered placeholder in formula" >&2; exit 1; fi
+          cd tap
+          git config user.name "rivergate-release[bot]"
+          git config user.email "release@rivergate.dev"
+          git add Formula/rivergate.rb
+          git commit -m "rivergate ${VERSION}"
+          git push

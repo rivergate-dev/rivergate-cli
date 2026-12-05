@@ -21,6 +21,9 @@ type config struct {
 	Token   string `json:"token,omitempty"`
 }
 
+// version is stamped at release build time: -ldflags "-X main.version=1.2.3".
+var version = "dev"
+
 const maxRequestBody = 6 << 20
 
 func main() {
@@ -33,6 +36,10 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		usage()
+		return nil
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		fmt.Fprintln(os.Stdout, "rivergate", version)
 		return nil
 	}
 	cfg, err := readConfig()
@@ -385,6 +392,7 @@ func usage() {
 	fmt.Fprintln(os.Stdout, `Rivergate CLI
 
 Usage:
+  rivergate version
   rivergate auth login [--url ORIGIN] < token-from-stdin
   rivergate auth status
   rivergate auth logout
