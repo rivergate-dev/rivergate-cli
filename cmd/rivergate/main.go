@@ -34,9 +34,15 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		usage()
 		return nil
+	}
+	if args[0] == "help" {
+		return runHelp(args[1:])
+	}
+	if _, known := helpTopics[args[0]]; known && wantsHelp(args[1:]) {
+		return runHelp(helpTopicPath(args))
 	}
 	if args[0] == "version" || args[0] == "--version" {
 		fmt.Fprintln(os.Stdout, "rivergate", version)
@@ -388,20 +394,280 @@ func validTokenFormat(token string) bool {
 	return true
 }
 
-func usage() {
-	fmt.Fprintln(os.Stdout, `Rivergate CLI
+// wantsHelp reports whether -h/--help appears among the leading arguments
+// of a command (before any positional values such as IDs or secret names).
+func wantsHelp(args []string) bool {
+	for i, arg := range args {
+		if i >= 2 {
+			break
+		}
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+	}
+	return false
+}
 
-Usage:
-  rivergate version
-  rivergate auth login [--url ORIGIN] < token-from-stdin
-  rivergate auth status
-  rivergate auth logout
+// helpTopicPath returns the command words (without help flags) to look up.
+func helpTopicPath(args []string) []string {
+	var path []string
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			continue
+		}
+		path = append(path, arg)
+		if len(path) == 2 {
+			break
+		}
+	}
+	return path
+}
+
+func runHelp(topic []string) error {
+	if len(topic) == 0 {
+		usage()
+		return nil
+	}
+	key := topic[0]
+	if len(topic) > 1 {
+		if _, ok := helpTopics[key+" "+topic[1]]; ok {
+			key = key + " " + topic[1]
+		}
+	}
+	text, ok := helpTopics[key]
+	if !ok {
+		usage()
+		return fmt.Errorf("no help available for %q", strings.Join(topic, " "))
+	}
+	fmt.Fprintln(os.Stdout, strings.TrimLeft(text, "\n"))
+	return nil
+}
+
+func usage() {
+	path := "(unavailable)"
+	if p, err := configPath(); err == nil {
+		path = p
+	}
+	fmt.Fprintf(os.Stdout, `Rivergate CLI %s
+Manage organizations, projects, environments and secrets from your terminal.
+
+USAGE
+  rivergate <command> [arguments]
+  rivergate help <command>   Show detailed help for a command
+
+AUTHENTICATION
+  auth login       Save an API token read from stdin
+  auth status      Verify the active token against the API
+  auth logout      Remove the saved token from this machine
+
+RESOURCES
+  org list         List organizations visible to your token
+  project list     List projects in an organization
+  environment list List environments in a project
+
+SECRETS
+  secret list      List secrets in an environment (paginated)
+  secret get       Print the value of a secret
+
+ADVANCED
+  request          Send a raw authenticated request to the API
+
+OTHER
+  version          Print the CLI version
+  help             Show this help, or help for a command
+
+ENVIRONMENT
+  RIVERGATE_URL    API origin; overrides the saved URL
+  RIVERGATE_TOKEN  API token; overrides the saved token
+
+CONFIG
+  %s
+  (owner-only, mode 0600; default API origin is http://127.0.0.1:8080)
+
+EXAMPLES
+  pbpaste | rivergate auth login --url https://api.rivergate.dev
   rivergate org list
+  rivergate secret get acme web production DATABASE_URL
+
+Use "rivergate help <command>" for more information about a command.
+`, version, path)
+}
+
+var helpTopics = map[string]string{
+	"version": `
+Print the CLI version.
+
+USAGE
+  rivergate version
+  rivergate --version
+`,
+	"auth": `
+Manage the API token used by the CLI.
+
+USAGE
+  rivergate auth <login|status|logout>
+
+COMMANDS
+  login     Save an API token read from stdin
+  status    Verify the active token against the API
+  logout    Remove the saved token from this machine
+
+Run "rivergate help auth <command>" for details.
+`,
+	"auth login": `
+Save an API token to the owner-only CLI config file.
+
+The token is read from stdin so it is never echoed or stored in shell
+history. Tokens look like rg_pat_ followed by 43 characters. Stdin must be
+a pipe or redirect, not an interactive terminal.
+
+USAGE
+  rivergate auth login [--url ORIGIN] < token-from-stdin
+
+FLAGS
+  --url ORIGIN   Rivergate API origin to save with the token
+                 (default: saved URL, else http://127.0.0.1:8080)
+
+EXAMPLES
+  pbpaste | rivergate auth login --url https://api.rivergate.dev
+  rivergate auth login < ~/token.txt
+`,
+	"auth status": `
+Check that the active token is accepted by the API and show how many
+organizations it can see. Honors RIVERGATE_URL and RIVERGATE_TOKEN.
+
+USAGE
+  rivergate auth status
+`,
+	"auth logout": `
+Remove the saved token from the local config file. This does not revoke
+the token; revoke it in Rivergate to disable it everywhere.
+
+USAGE
+  rivergate auth logout
+`,
+	"org": `
+Work with organizations.
+
+USAGE
+  rivergate org list
+
+Run "rivergate help org list" for details.
+`,
+	"org list": `
+List organizations visible to the active token, as JSON.
+
+USAGE
+  rivergate org list
+
+EXAMPLE
+  rivergate org list
+`,
+	"project": `
+Work with projects.
+
+USAGE
   rivergate project list ORG_ID
+
+Run "rivergate help project list" for details.
+`,
+	"project list": `
+List the projects in an organization, as JSON.
+
+USAGE
+  rivergate project list ORG_ID
+
+ARGUMENTS
+  ORG_ID   Organization identifier (see "rivergate org list")
+
+EXAMPLE
+  rivergate project list acme
+`,
+	"environment": `
+Work with environments.
+
+USAGE
   rivergate environment list ORG_ID PROJECT_ID
+
+Run "rivergate help environment list" for details.
+`,
+	"environment list": `
+List the environments in a project, as JSON.
+
+USAGE
+  rivergate environment list ORG_ID PROJECT_ID
+
+ARGUMENTS
+  ORG_ID       Organization identifier (see "rivergate org list")
+  PROJECT_ID   Project identifier (see "rivergate project list")
+
+EXAMPLE
+  rivergate environment list acme web
+`,
+	"secret": `
+Read secrets.
+
+USAGE
   rivergate secret list ORG PROJECT ENVIRONMENT [CURSOR] [LIMIT]
-  rivergate request [--body-file FILE] METHOD /api/v1/path
+  rivergate secret get  ORG PROJECT ENVIRONMENT SECRET [VERSION]
+
+COMMANDS
+  list   List secrets in an environment (paginated)
+  get    Print the value of a secret
+
+Run "rivergate help secret <command>" for details.
+`,
+	"secret list": `
+List secrets in an environment, as JSON. Results are paginated; pass the
+cursor from a previous page to fetch the next one.
+
+USAGE
+  rivergate secret list ORG PROJECT ENVIRONMENT [CURSOR] [LIMIT]
+
+ARGUMENTS
+  ORG, PROJECT, ENVIRONMENT   Identifiers of the environment to read
+  CURSOR                      Pagination cursor from a previous page
+  LIMIT                       Page size, 1 to 100
+
+EXAMPLES
+  rivergate secret list acme web production
+  rivergate secret list acme web production "" 50
+`,
+	"secret get": `
+Print the value of a secret to stdout, followed by a newline. Without
+VERSION the latest version is returned.
+
+USAGE
   rivergate secret get ORG PROJECT ENVIRONMENT SECRET [VERSION]
 
-RIVERGATE_URL and RIVERGATE_TOKEN override saved CLI configuration.`)
+ARGUMENTS
+  ORG, PROJECT, ENVIRONMENT   Identifiers of the environment to read
+  SECRET                      Name of the secret
+  VERSION                     Positive integer version (default: latest)
+
+EXAMPLES
+  rivergate secret get acme web production DATABASE_URL
+  rivergate secret get acme web production DATABASE_URL 3
+  export DB=$(rivergate secret get acme web production DATABASE_URL)
+`,
+	"request": `
+Send a raw authenticated request to the Rivergate API and pretty-print
+the JSON response. Useful for endpoints without a dedicated command.
+
+USAGE
+  rivergate request [--body-file FILE] METHOD /api/v1/path
+
+ARGUMENTS
+  METHOD   GET, POST, PUT, or DELETE
+  PATH     API path beginning with /api/v1/
+
+FLAGS
+  --body-file FILE   Read the JSON request body from FILE, or "-" for stdin
+                     (required for POST and PUT; max 6 MiB)
+
+EXAMPLES
+  rivergate request GET /api/v1/organizations
+  rivergate request --body-file body.json POST /api/v1/path
+  echo '{"name":"x"}' | rivergate request --body-file - PUT /api/v1/path
+`,
 }
