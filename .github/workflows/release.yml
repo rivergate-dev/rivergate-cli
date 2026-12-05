@@ -70,7 +70,13 @@ jobs:
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt --title "$GITHUB_REF_NAME" --generate-notes
+        # Idempotent so a re-run (or a release created by hand for this tag) replaces assets instead of failing.
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt --title "$GITHUB_REF_NAME" --generate-notes
+          fi
       - name: Update Homebrew tap
         env:
           # Fine-grained PAT with contents:write on rivergate-dev/homebrew-tap.
@@ -93,5 +99,6 @@ jobs:
           git config user.name "rivergate-release[bot]"
           git config user.email "release@rivergate.dev"
           git add Formula/rivergate.rb
+          if git diff --cached --quiet; then echo "formula already up to date"; exit 0; fi
           git commit -m "rivergate ${VERSION}"
           git push
