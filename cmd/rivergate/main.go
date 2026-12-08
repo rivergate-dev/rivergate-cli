@@ -72,10 +72,151 @@ func run(ctx context.Context, args []string) error {
 		return runCollection(ctx, args[0], args[1:], cfg.BaseURL, token)
 	case "secret":
 		return runSecret(ctx, args[1:], cfg.BaseURL, token)
+	case "kms":
+		return runKMS(ctx, args[1:], cfg.BaseURL, token)
 	default:
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func runKMS(ctx context.Context, args []string, baseURL, token string) error {
+	if len(args) == 0 {
+		return errors.New("usage: rivergate kms list|create|rotate|enable|disable|destroy|encrypt|decrypt|data-key ...")
+	}
+	client, err := newClient(baseURL, token)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list":
+		if len(args) != 3 {
+			return errors.New("usage: rivergate kms list ORG PROJECT")
+		}
+		items, err := client.ListKMSKeys(ctx, args[1], args[2])
+		if err != nil {
+			return err
+		}
+		return printJSON(items)
+	case "create":
+		if len(args) != 4 {
+			return errors.New("usage: rivergate kms create ORG PROJECT NAME")
+		}
+		item, err := client.CreateKMSKey(ctx, args[1], args[2], args[3])
+		if err != nil {
+			return err
+		}
+		return printJSON(item)
+	case "rotate":
+		if len(args) != 4 {
+			return errors.New("usage: rivergate kms rotate ORG PROJECT KEY_ID")
+		}
+		item, err := client.RotateKMSKey(ctx, args[1], args[2], args[3])
+		if err != nil {
+			return err
+		}
+		return printJSON(item)
+	case "enable", "disable":
+		if len(args) != 4 {
+			return fmt.Errorf("usage: rivergate kms %s ORG PROJECT KEY_ID", args[0])
+		}
+		item, err := client.SetKMSKeyStatus(ctx, args[1], args[2], args[3], map[string]string{"enable": "enabled", "disable": "disabled"}[args[0]])
+		if err != nil {
+			return err
+		}
+		return printJSON(item)
+	case "destroy":
+		if len(args) != 4 {
+			return errors.New("usage: rivergate kms destroy ORG PROJECT KEY_ID (key must be disabled first)")
+		}
+		return client.DestroyKMSKey(ctx, args[1], args[2], args[3])
+	case "encrypt":
+		if len(args) < 4 || len(args) > 5 {
+			return errors.New("usage: rivergate kms encrypt ORG PROJECT KEY_ID [CONTEXT] < plaintext")
+		}
+		plaintext, err := readSensitiveStdin(1 << 20)
+		if err != nil {
+			return err
+		}
+		defer clear(plaintext)
+		contextValue := ""
+		if len(args) == 5 {
+			contextValue = args[4]
+		}
+		envelope, err := client.EncryptKMS(ctx, args[1], args[2], args[3], plaintext, contextValue)
+		if err != nil {
+			return err
+		}
+		return printJSON(envelope)
+	case "decrypt":
+		if len(args) != 3 {
+			return errors.New("usage: rivergate kms decrypt ORG PROJECT < envelope.json")
+		}
+		data, err := readSensitiveStdin(2 << 20)
+		if err != nil {
+			return err
+		}
+		defer clear(data)
+		var envelope rivergate.KMSEnvelope
+		if err := json.Unmarshal(data, &envelope); err != nil {
+			return errors.New("stdin must contain a KMS envelope JSON object")
+		}
+		defer clear(envelope.Ciphertext)
+		plaintext, err := client.DecryptKMS(ctx, args[1], args[2], envelope)
+		if err != nil {
+			return err
+		}
+		defer clear(plaintext)
+		_, err = os.Stdout.Write(plaintext)
+		return err
+	case "data-key":
+		if len(args) != 4 {
+			return errors.New("usage: rivergate kms data-key ORG PROJECT KEY_ID")
+		}
+		item, err := client.GenerateKMSDataKey(ctx, args[1], args[2], args[3])
+		if err != nil {
+			return err
+		}
+		defer clear(item.PlaintextKey)
+		defer clear(item.EncryptedKey)
+		return printJSON(item)
+	case "unwrap-data-key":
+		if len(args) != 4 {
+			return errors.New("usage: rivergate kms unwrap-data-key ORG PROJECT KEY_ID < wrapped-key.json")
+		}
+		data, err := readSensitiveStdin(16 * 1024)
+		if err != nil {
+			return err
+		}
+		defer clear(data)
+		var item rivergate.KMSDataKey
+		if err := json.Unmarshal(data, &item); err != nil {
+			return errors.New("stdin must contain a data-key JSON object")
+		}
+		defer clear(item.EncryptedKey)
+		plaintext, err := client.DecryptKMSDataKey(ctx, args[1], args[2], args[3], item)
+		if err != nil {
+			return err
+		}
+		defer clear(plaintext)
+		_, err = os.Stdout.Write(plaintext)
+		return err
+	default:
+		return fmt.Errorf("unknown kms command %q", args[0])
+	}
+}
+
+func readSensitiveStdin(limit int64) ([]byte, error) {
+	stat, err := os.Stdin.Stat()
+	if err != nil || stat.Mode()&os.ModeCharDevice != 0 {
+		return nil, errors.New("provide sensitive input through stdin; do not put it in command arguments")
+	}
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		clear(data)
+		return nil, errors.New("could not read stdin within the size limit")
+	}
+	return data, nil
 }
 
 func runAuth(args []string, cfg config, token string) error {
@@ -289,7 +430,9 @@ func printJSON(value any) error {
 	if err != nil {
 		return errors.New("could not format command result")
 	}
-	_, err = fmt.Fprintln(os.Stdout, string(data))
+	defer clear(data)
+	data = append(data, '\n')
+	_, err = os.Stdout.Write(data)
 	return err
 }
 
@@ -469,6 +612,11 @@ SECRETS
   secret list      List secrets in an environment (paginated)
   secret get       Print the value of a secret
 
+KMS
+  kms list         List customer-managed project keys
+  kms encrypt      Encrypt bytes read from stdin
+  kms decrypt      Decrypt an envelope read from stdin
+
 ADVANCED
   request          Send a raw authenticated request to the API
 
@@ -488,6 +636,7 @@ EXAMPLES
   pbpaste | rivergate auth login --url https://api.rivergate.dev
   rivergate org list
   rivergate secret get acme web production DATABASE_URL
+  printf api-token | rivergate kms encrypt acme web KEY_ID app/config
 
 Use "rivergate help <command>" for more information about a command.
 `, version, path)
@@ -649,6 +798,26 @@ EXAMPLES
   rivergate secret get acme web production DATABASE_URL
   rivergate secret get acme web production DATABASE_URL 3
   export DB=$(rivergate secret get acme web production DATABASE_URL)
+`,
+	"kms": `
+Manage customer-managed KMS keys. Key management requires project key-management
+permission; encrypt/decrypt requires project key-use permission. Key bytes are
+never stored in plaintext by Rivergate. Destruction requires prior disablement
+and permanently removes every wrapped version of that key.
+
+USAGE
+  rivergate kms list ORG PROJECT
+  rivergate kms create ORG PROJECT NAME
+  rivergate kms rotate ORG PROJECT KEY_ID
+  rivergate kms enable|disable ORG PROJECT KEY_ID
+  rivergate kms destroy ORG PROJECT KEY_ID
+  rivergate kms encrypt ORG PROJECT KEY_ID [CONTEXT] < plaintext
+  rivergate kms decrypt ORG PROJECT < envelope.json
+  rivergate kms data-key ORG PROJECT KEY_ID
+  rivergate kms unwrap-data-key ORG PROJECT KEY_ID < wrapped-key.json
+
+Sensitive plaintext is read from stdin and decrypt output is written to stdout.
+The data-key command prints a plaintext DEK once; protect its output.
 `,
 	"request": `
 Send a raw authenticated request to the Rivergate API and pretty-print

@@ -31,8 +31,12 @@ pbpaste | ./bin/rivergate auth login --url http://127.0.0.1:8080
 ./bin/rivergate environment list ORG_ID PROJECT_ID
 ./bin/rivergate secret list ORG_ID PROJECT_ID ENVIRONMENT_ID
 ./bin/rivergate secret get ORG_ID PROJECT_ID ENVIRONMENT_ID SECRET_ID
+./bin/rivergate kms list ORG_ID PROJECT_ID
+printf api-token | ./bin/rivergate kms encrypt ORG_ID PROJECT_ID KEY_ID application/config
 ./bin/rivergate auth logout
 ```
+
+KMS decrypt writes plaintext bytes to stdout, and `kms data-key` prints a plaintext key once. Protect their output and use stdin for plaintext inputs. Destroying a key is irreversible and requires disabling it first.
 
 The token is saved in the OS user config directory with owner-only permissions. `auth logout` removes the local copy; revoke the token through the API to disable it remotely. See the core repository's [API, SDK and CLI developer guide](../rivergate/docs/api/developer-guide.md) for API behavior and token lifecycle details.
 
