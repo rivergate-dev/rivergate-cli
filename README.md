@@ -42,7 +42,18 @@ KMS decrypt writes plaintext bytes to stdout, and `kms data-key` prints a plaint
 
 The token is saved in the OS user config directory with owner-only permissions. `auth logout` removes the local copy; revoke the token through the API to disable it remotely. See the core repository's [API, SDK and CLI developer guide](../rivergate/docs/api/developer-guide.md) for API behavior and token lifecycle details.
 
-The dedicated commands cover common secret reads and project KMS operations. Use `rivergate request` for other API routes, including dynamic credential provider and lease operations, project DEK re-encryption, and secret-retention policy. Pass `--idempotency-key` on lease issue, renewal and revocation requests, and reuse the key when retrying the same operation.
+The dedicated commands cover common secret reads and project KMS operations. Use `rivergate request` for HORUS and other API routes. HORUS operations include offline-root ceremonies, CA rollover, EST configuration, bulk issue/renewal, ACME DNS providers and challenges, and discovery targets. A CSR is public request data; keep leaf private keys on the workload that created them.
+
+```sh
+rivergate request GET /api/v1/organizations/ORG_ID/projects/PROJECT_ID/certificate-authorities
+rivergate request GET /api/v1/organizations/ORG_ID/projects/PROJECT_ID/certificates
+rivergate request --body-file issue.json POST \
+  /api/v1/organizations/ORG_ID/projects/PROJECT_ID/certificate-authorities/CA_ID/certificates
+rivergate request --body-file revoke.json POST \
+  /api/v1/organizations/ORG_ID/projects/PROJECT_ID/certificates/CERTIFICATE_ID/revoke
+```
+
+`issue.json` contains the PEM CSR and issuance purpose. `revoke.json` contains the RFC 5280 reason code. Use `--body-file -` to read JSON from stdin. The request command also supports idempotency keys for retryable operations; reuse the key when retrying the same operation.
 
 ## Releasing
 

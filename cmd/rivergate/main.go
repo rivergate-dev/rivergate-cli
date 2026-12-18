@@ -860,6 +860,7 @@ FLAGS
 
 EXAMPLES
   rivergate request GET /api/v1/organizations
+  rivergate request GET /api/v1/organizations/ORG/projects/PROJECT/certificate-authorities
   rivergate request --body-file body.json POST /api/v1/path
   rivergate request --idempotency-key "$KEY" --body-file - POST /api/v1/path
   echo '{"name":"x"}' | rivergate request --body-file - PUT /api/v1/path
