@@ -82,7 +82,7 @@ func run(ctx context.Context, args []string) error {
 
 func runKMS(ctx context.Context, args []string, baseURL, token string) error {
 	if len(args) == 0 {
-		return errors.New("usage: rivergate kms list|create|rotate|enable|disable|destroy|encrypt|decrypt|data-key ...")
+		return errors.New("usage: rivergate kms list|create|rotate|enable|disable|destroy|confirm-destroy|encrypt|decrypt|data-key ...")
 	}
 	client, err := newClient(baseURL, token)
 	if err != nil {
@@ -127,9 +127,22 @@ func runKMS(ctx context.Context, args []string, baseURL, token string) error {
 		return printJSON(item)
 	case "destroy":
 		if len(args) != 4 {
-			return errors.New("usage: rivergate kms destroy ORG PROJECT KEY_ID (key must be disabled first)")
+			return errors.New("usage: rivergate kms destroy ORG PROJECT KEY_ID (disabled key; starts a 24-hour delay)")
 		}
-		return client.DestroyKMSKey(ctx, args[1], args[2], args[3])
+		item, err := client.RequestKMSKeyDestruction(ctx, args[1], args[2], args[3])
+		if err != nil {
+			return err
+		}
+		return printJSON(item)
+	case "confirm-destroy":
+		if len(args) != 4 {
+			return errors.New("usage: rivergate kms confirm-destroy ORG PROJECT KEY_ID (different key manager; after 24 hours)")
+		}
+		item, err := client.ConfirmKMSKeyDestruction(ctx, args[1], args[2], args[3])
+		if err != nil {
+			return err
+		}
+		return printJSON(item)
 	case "encrypt":
 		if len(args) < 4 || len(args) > 5 {
 			return errors.New("usage: rivergate kms encrypt ORG PROJECT KEY_ID [CONTEXT] < plaintext")
@@ -284,8 +297,9 @@ func runRequest(ctx context.Context, args []string, baseURL, token string) error
 	flags := flag.NewFlagSet("request", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	bodyFile := flags.String("body-file", "", "read JSON request body from a file; use - for stdin")
+	idempotencyKey := flags.String("idempotency-key", "", "set Idempotency-Key for retryable operations")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 2 {
-		return errors.New("usage: rivergate request [--body-file FILE] METHOD /api/v1/path")
+		return errors.New("usage: rivergate request [--body-file FILE] [--idempotency-key KEY] METHOD /api/v1/path")
 	}
 	method := strings.ToUpper(flags.Arg(0))
 	if method != "GET" && method != "POST" && method != "PUT" && method != "DELETE" {
@@ -321,8 +335,14 @@ func runRequest(ctx context.Context, args []string, baseURL, token string) error
 		return err
 	}
 	var output json.RawMessage
-	if err := client.Do(ctx, method, flags.Arg(1), body, &output); err != nil {
-		return err
+	var requestErr error
+	if *idempotencyKey != "" {
+		requestErr = client.DoWithIdempotencyKey(ctx, method, flags.Arg(1), *idempotencyKey, body, &output)
+	} else {
+		requestErr = client.Do(ctx, method, flags.Arg(1), body, &output)
+	}
+	if requestErr != nil {
+		return requestErr
 	}
 	if len(output) != 0 {
 		var pretty bytes.Buffer
@@ -802,8 +822,8 @@ EXAMPLES
 	"kms": `
 Manage customer-managed KMS keys. Key management requires project key-management
 permission; encrypt/decrypt requires project key-use permission. Key bytes are
-never stored in plaintext by Rivergate. Destruction requires prior disablement
-and permanently removes every wrapped version of that key.
+never stored in plaintext by Rivergate. Destruction requires disabling the key,
+starting a 24-hour delay, and confirmation by a different key manager.
 
 USAGE
   rivergate kms list ORG PROJECT
@@ -811,6 +831,7 @@ USAGE
   rivergate kms rotate ORG PROJECT KEY_ID
   rivergate kms enable|disable ORG PROJECT KEY_ID
   rivergate kms destroy ORG PROJECT KEY_ID
+  rivergate kms confirm-destroy ORG PROJECT KEY_ID
   rivergate kms encrypt ORG PROJECT KEY_ID [CONTEXT] < plaintext
   rivergate kms decrypt ORG PROJECT < envelope.json
   rivergate kms data-key ORG PROJECT KEY_ID
@@ -818,13 +839,14 @@ USAGE
 
 Sensitive plaintext is read from stdin and decrypt output is written to stdout.
 The data-key command prints a plaintext DEK once; protect its output.
+Re-enabling a key cancels its pending destruction request.
 `,
 	"request": `
 Send a raw authenticated request to the Rivergate API and pretty-print
 the JSON response. Useful for endpoints without a dedicated command.
 
 USAGE
-  rivergate request [--body-file FILE] METHOD /api/v1/path
+  rivergate request [--body-file FILE] [--idempotency-key KEY] METHOD /api/v1/path
 
 ARGUMENTS
   METHOD   GET, POST, PUT, or DELETE
@@ -833,10 +855,13 @@ ARGUMENTS
 FLAGS
   --body-file FILE   Read the JSON request body from FILE, or "-" for stdin
                      (required for POST and PUT; max 6 MiB)
+  --idempotency-key  Send the Idempotency-Key header; reuse it for retries of
+                     the same logical operation
 
 EXAMPLES
   rivergate request GET /api/v1/organizations
   rivergate request --body-file body.json POST /api/v1/path
+  rivergate request --idempotency-key "$KEY" --body-file - POST /api/v1/path
   echo '{"name":"x"}' | rivergate request --body-file - PUT /api/v1/path
 `,
 }

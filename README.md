@@ -36,9 +36,13 @@ printf api-token | ./bin/rivergate kms encrypt ORG_ID PROJECT_ID KEY_ID applicat
 ./bin/rivergate auth logout
 ```
 
-KMS decrypt writes plaintext bytes to stdout, and `kms data-key` prints a plaintext key once. Protect their output and use stdin for plaintext inputs. Destroying a key is irreversible and requires disabling it first.
+KMS key destruction is a two-person delayed workflow. Disable the key, run `rivergate kms destroy ORG_ID PROJECT_ID KEY_ID`, wait until the returned `destroy_after` time, then have a different key manager run `rivergate kms confirm-destroy ORG_ID PROJECT_ID KEY_ID`. Re-enabling cancels the request.
+
+KMS decrypt writes plaintext bytes to stdout, and `kms data-key` prints a plaintext key once. Protect their output and use stdin for plaintext inputs. Key destruction is irreversible: disable the key, request destruction, wait 24 hours, then confirm as a different key manager. Re-enabling the key cancels a pending request.
 
 The token is saved in the OS user config directory with owner-only permissions. `auth logout` removes the local copy; revoke the token through the API to disable it remotely. See the core repository's [API, SDK and CLI developer guide](../rivergate/docs/api/developer-guide.md) for API behavior and token lifecycle details.
+
+The dedicated commands cover common secret reads and project KMS operations. Use `rivergate request` for other API routes, including dynamic credential provider and lease operations, project DEK re-encryption, and secret-retention policy. Pass `--idempotency-key` on lease issue, renewal and revocation requests, and reuse the key when retrying the same operation.
 
 ## Releasing
 
