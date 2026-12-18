@@ -19,6 +19,8 @@ jobs:
         with:
           repository: rivergate-dev/rivergate-sdk-go
           path: rivergate-sdk-go
+          # GITHUB_TOKEN is scoped to this repository; this token needs read access to rivergate-sdk-go.
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: rivergate-cli/go.mod
